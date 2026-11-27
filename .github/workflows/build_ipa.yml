@@ -22,7 +22,8 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       # Optional signing secrets. Leave unset for an unsigned IPA (SideStore/AltStore re-sign it on install).
-      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+      # Tauri requires a non-empty team ID even for unsigned builds; the placeholder is never used to sign.
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM || 'AAAAAAAAAA' }}
     steps:
       - name: Check out repo
         uses: actions/checkout@v4
