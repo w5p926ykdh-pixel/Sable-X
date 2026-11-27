@@ -74,9 +74,14 @@ jobs:
       - name: Install tooling
         run: brew install xcodegen
 
-      - name: Install JS dependencies
+      # Sable X added a dependency (biometric plugin), so the lockfiles from upstream Sable are stale.
+      - name: Install JS dependencies (refreshes pnpm-lock.yaml)
         working-directory: app
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Refresh Cargo.lock
+        working-directory: app
+        run: cargo fetch
 
       - name: Download iOS frameworks
         working-directory: app
