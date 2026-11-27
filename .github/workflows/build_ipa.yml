@@ -67,13 +67,14 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cargo/bin
             app/target
             ~/Library/Caches/pnpm
           key: ipa-${{ runner.os }}-${{ hashFiles('sable-x.zip') }}
           restore-keys: ipa-${{ runner.os }}-
 
       - name: Install tooling
-        run: brew install xcodegen
+        run: brew install xcodegen binaryen
 
       # The npm biometric plugin must match the Rust crate's major/minor (2.5). Idempotent, so an old zip works too.
       - name: Align biometric plugin version
@@ -90,6 +91,19 @@ jobs:
       - name: Refresh Cargo.lock
         working-directory: app
         run: cargo fetch
+
+      # build-wasm.mjs requires wasm-bindgen-cli to match the wasm-bindgen version in Cargo.lock exactly.
+      - name: Install matching wasm-bindgen-cli
+        working-directory: app
+        run: |
+          set -euo pipefail
+          VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[^0-9.]/,"",$0); print; exit}' Cargo.lock)
+          echo "Cargo.lock wasm-bindgen: $VER"
+          if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $VER" ]; then
+            cargo install wasm-bindgen-cli --version "$VER" --locked --force
+          fi
+          wasm-bindgen --version
+          wasm-opt --version
 
       - name: Download iOS frameworks
         working-directory: app
