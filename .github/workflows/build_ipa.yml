@@ -75,6 +75,13 @@ jobs:
       - name: Install tooling
         run: brew install xcodegen
 
+      # The npm biometric plugin must match the Rust crate's major/minor (2.5). Idempotent, so an old zip works too.
+      - name: Align biometric plugin version
+        working-directory: app
+        run: |
+          sed -i.bak 's#"@tauri-apps/plugin-biometric": "[^"]*"#"@tauri-apps/plugin-biometric": "2.5.0"#' package.json
+          grep biometric package.json
+
       # Sable X added a dependency (biometric plugin), so the lockfiles from upstream Sable are stale.
       - name: Install JS dependencies (refreshes pnpm-lock.yaml)
         working-directory: app
