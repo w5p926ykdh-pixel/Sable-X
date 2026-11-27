@@ -1,0 +1,133 @@
+name: Build IPA
+
+# Upload/replace sable-x.zip in the repo root and push: this unpacks it and builds the iOS app.
+on:
+  push:
+    paths:
+      - 'sable-x.zip'
+      - '.github/workflows/build_ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      # Optional signing secrets. Leave unset for an unsigned IPA (SideStore/AltStore re-sign it on install).
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Unpack sable-x.zip
+        run: |
+          set -euo pipefail
+          test -f sable-x.zip || { echo "::error::sable-x.zip not found in repo root"; exit 1; }
+          rm -rf _unpack app && mkdir _unpack
+          unzip -q sable-x.zip -d _unpack
+          # Handle both a flat zip and one wrapped in a single top-level folder.
+          if [ ! -f _unpack/package.json ] && [ "$(ls -1 _unpack | wc -l)" -eq 1 ]; then
+            mv _unpack/* app
+          else
+            mv _unpack app
+          fi
+          test -f app/package.json || { echo "::error::package.json missing after unpack"; exit 1; }
+          ls app
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Set up pnpm (version from package.json)
+        working-directory: app
+        run: |
+          corepack enable
+          corepack prepare --activate || true
+          pnpm --version
+
+      - name: Set up Rust
+        working-directory: app
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-ios wasm32-unknown-unknown
+
+      - name: Cache Cargo and pnpm
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+            ~/Library/Caches/pnpm
+          key: ipa-${{ runner.os }}-${{ hashFiles('sable-x.zip') }}
+          restore-keys: ipa-${{ runner.os }}-
+
+      - name: Install tooling
+        run: brew install xcodegen
+
+      - name: Install JS dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: Download iOS frameworks
+        working-directory: app
+        run: pnpm ios:frameworks
+
+      - name: Generate Xcode project
+        working-directory: app
+        run: pnpm tauri ios init --ci
+
+      - name: Build
+        working-directory: app
+        run: |
+          set +e
+          pnpm tauri ios build --ci --export-method debugging 2>&1 | tee ../build.log
+          status=${PIPESTATUS[0]}
+          set -e
+          # Unsigned builds can fail at the export step after a good archive exists.
+          ARCHIVE=$(find src-tauri/gen/apple -name '*.xcarchive' -maxdepth 4 | head -n1)
+          if [ "$status" -ne 0 ] && [ -z "$ARCHIVE" ]; then
+            echo "::error::Build failed before producing an archive; see log."
+            exit "$status"
+          fi
+
+      - name: Package IPA
+        working-directory: app
+        run: |
+          set -euo pipefail
+          mkdir -p ../out
+          IPA=$(find src-tauri/gen/apple -name '*.ipa' | head -n1 || true)
+          if [ -n "$IPA" ]; then
+            cp "$IPA" ../out/SableX.ipa
+          else
+            ARCHIVE=$(find src-tauri/gen/apple -name '*.xcarchive' -maxdepth 4 | head -n1)
+            APP=$(find "$ARCHIVE/Products/Applications" -name '*.app' -maxdepth 1 | head -n1)
+            rm -rf ../Payload && mkdir ../Payload
+            cp -R "$APP" ../Payload/
+            (cd .. && zip -qry out/SableX.ipa Payload)
+          fi
+          ls -lh ../out
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SableX-ipa
+          path: out/SableX.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
